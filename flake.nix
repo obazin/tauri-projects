@@ -131,12 +131,14 @@
             GIT_CONFIG_VALUE_0 = "https://github.com/";
           };
 
-          # `run` launches the app in dev through the project's `just run`. A
-          # wrapper on PATH rather than a shellHook alias: direnv exports
-          # variables, not aliases, and the hook runs in bash before exec'ing
-          # zsh. Not named `r`, which is a zsh builtin and would shadow it.
+          # `x` (execute) launches the app in dev through the project's
+          # `just run`. A wrapper on PATH rather than a shellHook alias: direnv
+          # exports variables, not aliases, and the hook runs in bash before
+          # exec'ing zsh. Not named `r`, which is a zsh builtin and would
+          # shadow it. mkTauriShell puts it on PATH only when the project root
+          # has a justfile with a `run` recipe.
           shorthands = [
-            (pkgs.writeShellScriptBin "run" ''
+            (pkgs.writeShellScriptBin "x" ''
               exec just run "$@"
             '')
           ];
@@ -231,7 +233,7 @@
             rust.mkRustShell {
               inherit name toolchain;
               materializeToolchain = false;
-              extra = commonTools ++ nodeTools ++ webviewTools ++ shorthands ++ [ bootstrapHarness ] ++ extra;
+              extra = commonTools ++ nodeTools ++ webviewTools ++ [ bootstrapHarness ] ++ extra;
               env = webviewEnv // lib.optionalAttrs gitOverSsh gitSshEnv // env;
               hook = ''
                 ${lib.optionalString materializeToolchain ''
@@ -247,6 +249,13 @@
                 ${lib.optionalString aiHarness ''
                   bootstrap-ai-harness ${lib.escapeShellArgs ([ name ] ++ aiHarnessExclude)}
                 ''}
+                # `x` only when the project root has a justfile (just accepts
+                # `justfile` in any case, and `.justfile`) defining `run`.
+                projectJustfile="$(find "$root" -maxdepth 1 \( -iname justfile -o -iname .justfile \) -print -quit)"
+                if [ -n "$projectJustfile" ] && ${pkgs.just}/bin/just --justfile "$projectJustfile" --show run >/dev/null 2>&1; then
+                  export PATH="${lib.makeBinPath shorthands}:$PATH"
+                fi
+                unset projectJustfile
                 ${hook}
                 ${lib.optionalString zsh ''
                   export SHELL=${pkgs.zsh}/bin/zsh
