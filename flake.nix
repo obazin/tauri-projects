@@ -119,6 +119,32 @@
             WEBKIT_DISABLE_DMABUF_RENDERER = "1";
           };
 
+          # The webview stack's libraries a Linux dev build loads at run time.
+          # The Rust toolchain links with its own LLD, past the Nix linker
+          # wrapper that would record each library's directory in the binary,
+          # so the binary carries no path to them: the dynamic loader finds
+          # them through LD_LIBRARY_PATH (`libraryPathEnv`).
+          webviewLibraries = lib.optionals stdenv.hostPlatform.isLinux (
+            with pkgs;
+            [
+              webkitgtk_4_1
+              gtk3
+              libsoup_3
+              glib
+              cairo
+              gdk-pixbuf
+              openssl
+            ]
+          );
+
+          # LD_LIBRARY_PATH over these libraries, on Linux; on macOS the
+          # dylibs' absolute install names already locate them.
+          libraryPathEnv =
+            libraries:
+            lib.optionalAttrs (stdenv.hostPlatform.isLinux && libraries != [ ]) {
+              LD_LIBRARY_PATH = lib.makeLibraryPath libraries;
+            };
+
           # Private git dependencies over SSH. pnpm resolves a `git+ssh://`
           # GitHub specifier over HTTPS and records that URL in the lockfile,
           # which then fails to fetch a private repository. Rewriting the
@@ -209,6 +235,9 @@
               name,
               # Native deps and per-project extras (duckdb, cmake…)
               extra ? [ ],
+              # Libraries a dev build loads at run time besides the webview
+              # stack's (duckdb…): on LD_LIBRARY_PATH with them, on Linux.
+              runtimeLibraries ? [ ],
               env ? { },
               hook ? "",
               # Copy the AI harness into the project on shell entry when its
@@ -234,7 +263,11 @@
               inherit name toolchain;
               materializeToolchain = false;
               extra = commonTools ++ nodeTools ++ webviewTools ++ [ bootstrapHarness ] ++ extra;
-              env = webviewEnv // lib.optionalAttrs gitOverSsh gitSshEnv // env;
+              env =
+                webviewEnv
+                // libraryPathEnv (webviewLibraries ++ runtimeLibraries)
+                // lib.optionalAttrs gitOverSsh gitSshEnv
+                // env;
               hook = ''
                 ${lib.optionalString materializeToolchain ''
                   if [ ! -e "$root/rust-toolchain.toml" ] || [ -L "$root/rust-toolchain.toml" ]; then
@@ -288,6 +321,8 @@
               nodeTools
               webviewTools
               webviewEnv
+              webviewLibraries
+              libraryPathEnv
               gitSshEnv
               shorthands
               bootstrapHarness
